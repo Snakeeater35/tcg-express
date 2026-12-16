@@ -105,11 +105,11 @@
       <div class="row">
         <div class="field-group">
           <label for="cliente">Tu nombre</label>
-          <input id="cliente" type="text" placeholder="Tu nombre" required>
+          <input id="cliente" type="text" placeholder="Tu nombre" maxlength="60" required>
         </div>
         <div class="field-group">
           <label for="telefono">Tu WhatsApp</label>
-          <input id="telefono" type="tel" placeholder="987654321" required>
+          <input id="telefono" type="tel" placeholder="987654321" maxlength="15" inputmode="numeric" required>
         </div>
       </div>
 
@@ -158,14 +158,14 @@
 
       <div class="field-group" style="position:relative;">
         <label for="carta">Nombre de la carta</label>
-        <input id="carta" type="text" placeholder="Ej: Ash Blossom &amp; Joyous Spring" autocomplete="off" required>
+        <input id="carta" type="text" placeholder="Ej: Ash Blossom &amp; Joyous Spring" autocomplete="off" maxlength="120" required>
         <div id="sugerencias" class="sugerencias"></div>
       </div>
 
       <div class="row">
         <div class="field-group" style="position:relative;">
           <label for="codigo">Código</label>
-          <input id="codigo" type="text" placeholder="Ej: RA02-EN023" autocomplete="off">
+          <input id="codigo" type="text" placeholder="Ej: RA02-EN023" autocomplete="off" maxlength="30">
           <div id="sugerenciasCodigo" class="sugerencias"></div>
         </div>
         <div class="field-group">
@@ -195,7 +195,7 @@
         </div>
         <div class="field-group">
           <label for="cantidad">Cantidad</label>
-          <input id="cantidad" type="number" min="1" step="1" value="1">
+          <input id="cantidad" type="number" min="1" max="99" step="1" value="1">
         </div>
       </div>
 
@@ -241,6 +241,20 @@
 <script>
   const SUPABASE_URL = 'https://eivfoxxrnfcvdjkebqjh.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_pPju-InTZp4zyv95SeHNNg_jo4t0ahB';
+
+  // ===== Configuración =====
+  // Tu WhatsApp de negocio (con 51 delante). Cada pedido nuevo te llega aquí.
+  const WHATSAPP_NEGOCIO = '51919539839';
+  // ==========================
+
+  function esc(v){
+    return String(v == null ? '' : v)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  function opcionesHTML(lista){
+    return lista.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+  }
 
   const RAREZAS_POR_TCG = {
     'Yu-Gi-Oh!': [
@@ -317,7 +331,7 @@
   }
 
   function poblarRarezas(){
-    rarezaSel.innerHTML = rarezasDe(tcgSel.value).map(r => `<option value="${r}">${r}</option>`).join('');
+    rarezaSel.innerHTML = opcionesHTML(rarezasDe(tcgSel.value));
     revisarRarezaSospechosa();
   }
   tcgSel.addEventListener('change', poblarRarezas);
@@ -375,10 +389,10 @@
     const rarezas = codigosPorCarta[codigo];
     if(rarezas.length === 1){
       // Solo una rareza posible para este código: se autocompleta sola.
-      rarezaSel.innerHTML = `<option value="${rarezas[0]}">${rarezas[0]}</option>`;
+      rarezaSel.innerHTML = opcionesHTML([rarezas[0]]);
     } else {
       // Varias rarezas para el mismo código: se deja elegir solo entre esas.
-      rarezaSel.innerHTML = rarezas.map(r => `<option value="${r}">${r}</option>`).join('');
+      rarezaSel.innerHTML = opcionesHTML(rarezas);
     }
     revisarRarezaSospechosa();
   }
@@ -407,7 +421,7 @@
           codigoInput.value = '';
           const rarezasReales = rarezasDeCartaYGO(cartaSeleccionada);
           if(rarezasReales){
-            rarezaSel.innerHTML = rarezasReales.map(r => `<option value="${r}">${r}</option>`).join('');
+            rarezaSel.innerHTML = opcionesHTML(rarezasReales);
             revisarRarezaSospechosa();
           } else {
             poblarRarezas(); // vuelve a la lista genérica si esta carta no trae ediciones
@@ -513,6 +527,11 @@
       errorMsg.textContent = 'Faltan datos obligatorios.';
       return;
     }
+    const soloDigitos = telefono.replace(/[^0-9]/g, '');
+    if (soloDigitos.length < 9) {
+      errorMsg.textContent = 'Revisa tu número de celular (9 dígitos).';
+      return;
+    }
 
     const data = {
       cliente,
@@ -525,8 +544,8 @@
       estado_carta: document.getElementById('estadoCarta').value,
       acabado: grupoAcabado.style.display === 'none' ? null : document.getElementById('acabado').value,
       edicion: grupoEdicion.style.display === 'none' ? null : document.getElementById('edicion').value,
-      cantidad,
-      estado_pedido: 'Cotizado'
+      cantidad: Math.min(Math.max(cantidad, 1), 99),
+      estado_pedido: 'Cotizado' // el panel lo muestra como "Nuevo" hasta que pongas precio
     };
 
     btnEnviar.disabled = true;
@@ -544,6 +563,31 @@
 
     form.style.display = 'none';
     successMsg.style.display = 'block';
+
+    // Aviso a tu WhatsApp con el resumen del pedido (el pedido ya quedó guardado).
+    const lineas = [
+      '🃏 *Nuevo pedido TCG Express*',
+      `Cliente: ${data.cliente} (${data.telefono})`,
+      `${data.tcg} — ${data.carta}`,
+      data.codigo ? `Código: ${data.codigo}` : null,
+      `Rareza: ${data.rareza} · Idioma: ${data.idioma}`,
+      `Estado: ${data.estado_carta}`,
+      data.acabado ? `Acabado: ${data.acabado}` : null,
+      (data.edicion && data.edicion !== 'No aplica') ? `Edición: ${data.edicion}` : null,
+      `Cantidad: ${data.cantidad}`
+    ].filter(Boolean);
+    const waUrl = `https://wa.me/${WHATSAPP_NEGOCIO}?text=${encodeURIComponent(lineas.join('\n'))}`;
+    const avisoLink = document.createElement('a');
+    avisoLink.href = waUrl;
+    avisoLink.target = '_blank';
+    avisoLink.rel = 'noopener';
+    avisoLink.className = 'btn-enviar';
+    avisoLink.style.display = 'inline-block';
+    avisoLink.style.marginTop = '14px';
+    avisoLink.style.textDecoration = 'none';
+    avisoLink.textContent = 'Confirmar por WhatsApp';
+    successMsg.appendChild(avisoLink);
+    window.open(waUrl, '_blank', 'noopener');
   });
 </script>
 </body>
