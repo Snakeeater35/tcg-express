@@ -45,6 +45,8 @@
 
   /* Panel */
   #panel{ display:none; }
+  .tc-ajuste{ font-size:13px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .tc-ayuda{ opacity:.7; font-size:12px; }
   .toolbar{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:18px; }
   .tab{
     background:var(--panel); border:1px solid var(--line); color:var(--text-dim);
@@ -134,7 +136,11 @@
   <div id="panel">
     <div class="toolbar" id="tabs"></div>
     <div class="toolbar">
-      <span></span><div class="spacer"></div>
+      <label class="tc-ajuste">Ajuste al tipo de cambio:
+        <input id="ajusteTC" type="number" step="0.5" min="0" max="20" value="0" style="width:70px"> %
+        <span class="tc-ayuda">(súmale lo que de verdad te cuesta el euro con tu tarjeta o cambista)</span>
+      </label>
+      <div class="spacer"></div>
       <button class="btn-logout" id="btnLogout">Cerrar sesión</button>
     </div>
     <div id="lista"></div>
@@ -146,20 +152,40 @@
   const SUPABASE_URL = 'https://eivfoxxrnfcvdjkebqjh.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_pPju-InTZp4zyv95SeHNNg_jo4t0ahB';
 
+  // ===== Configuración: cámbialo aquí y se aplica en todo el panel =====
+  const YAPE_NUMERO = '997 205 413';   // número de tu cuenta Yape
+  // =====================================================================
+
+  // Escapa texto antes de meterlo en el HTML. Todo lo que escribe el cliente
+  // pasa por aquí, para que nadie pueda inyectar código en tu panel.
+  function esc(v){
+    return String(v == null ? '' : v)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+
   const ESTADOS = ['Cotizado', 'Pagado50', 'Comprado', 'EnCamino', 'Entregado'];
   const ESTADO_LABEL = { Cotizado:'Cotizado', Pagado50:'Pagado 50%', Comprado:'Comprado', EnCamino:'En camino', Entregado:'Entregado' };
 
   let sb = null;
   let pedidos = [];
   let filtro = 'Todos';
-  let tipoCambio = null; // EUR -> PEN
+  let tipoCambioMercado = null; // EUR -> PEN oficial
+  let tipoCambio = null;        // EUR -> PEN con tu ajuste aplicado
+  let ajusteTC = 0;
+  try{ ajusteTC = parseFloat(localStorage.getItem('tcg_ajuste_tc')) || 0; }catch(e){}
+
+  function aplicarAjusteTC(){
+    tipoCambio = tipoCambioMercado ? tipoCambioMercado * (1 + ajusteTC/100) : null;
+  }
 
   async function cargarTipoCambio(){
     try{
       const res = await fetch('https://open.er-api.com/v6/latest/EUR');
       const json = await res.json();
       if(json && json.rates && json.rates.PEN){
-        tipoCambio = json.rates.PEN;
+        tipoCambioMercado = json.rates.PEN;
+        aplicarAjusteTC();
       }
     }catch(e){
       console.error('No se pudo obtener el tipo de cambio:', e);
@@ -169,7 +195,9 @@
 
   function actualizarTextoTC(){
     document.querySelectorAll('.q-tc').forEach(el => {
-      el.textContent = tipoCambio ? ('1€ = S/ ' + tipoCambio.toFixed(3)) : 'cargando...';
+      el.textContent = tipoCambio
+        ? ('1€ = S/ ' + tipoCambio.toFixed(3) + (ajusteTC ? ` (mercado ${tipoCambioMercado.toFixed(3)} + ${ajusteTC}%)` : ''))
+        : 'cargando...';
     });
   }
 
@@ -178,6 +206,12 @@
   const loginError = document.getElementById('loginError');
   const listaEl = document.getElementById('lista');
   const tabsEl = document.getElementById('tabs');
+
+  // Un pedido 'Cotizado' sin precio todavía no fue cotizado: se muestra como Nuevo.
+  function etiquetaEstado(p){
+    if(p.estado_pedido === 'Cotizado' && !p.total) return 'Nuevo (sin cotizar)';
+    return ESTADO_LABEL[p.estado_pedido] || p.estado_pedido;
+  }
 
   function fmt(n){ return n ? '€ ' + Number(n).toLocaleString('es-PE',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'; }
 
@@ -201,52 +235,52 @@
       return;
     }
     listaEl.innerHTML = items.map(p => `
-      <div class="order" data-id="${p.id}">
+      <div class="order" data-id="${esc(p.id)}">
         <div class="order-top">
           <div>
-            <div class="order-title">${p.tcg || ''} — ${p.carta || '(sin nombre)'}</div>
-            <div class="order-sub">${p.cliente || 'Sin cliente'} ${p.telefono ? '· ' + p.telefono : ''}</div>
+            <div class="order-title">${esc(p.tcg)} — ${p.carta ? esc(p.carta) : '(sin nombre)'}</div>
+            <div class="order-sub">${p.cliente ? esc(p.cliente) : 'Sin cliente'} ${p.telefono ? '· ' + esc(p.telefono) : ''}</div>
           </div>
         </div>
         <div class="order-meta">
-          ${p.codigo ? p.codigo + ' · ' : ''}${p.rareza ? p.rareza + ' · ' : ''}${p.idioma ? p.idioma + ' · ' : ''}${p.estado_carta ? p.estado_carta + ' · ' : ''}Cant. ${p.cantidad || 1}
-          ${p.acabado ? '<br>Acabado: ' + p.acabado : ''}${p.edicion && p.edicion !== 'No aplica' ? ' · ' + p.edicion : ''}
+          ${p.codigo ? esc(p.codigo) + ' · ' : ''}${p.rareza ? esc(p.rareza) + ' · ' : ''}${p.idioma ? esc(p.idioma) + ' · ' : ''}${p.estado_carta ? esc(p.estado_carta) + ' · ' : ''}Cant. ${esc(p.cantidad || 1)}
+          ${p.acabado ? '<br>Acabado: ' + esc(p.acabado) : ''}${p.edicion && p.edicion !== 'No aplica' ? ' · ' + esc(p.edicion) : ''}
           ${p.precio_cardmarket ? '<br>Precio unidad: ' + fmt(p.precio_cardmarket) : ''}
           ${p.total ? ' · Total: ' + fmt(p.total) : ''}${p.total_pen ? ' (S/ ' + Number(p.total_pen).toFixed(2) + ')' : ''}
         </div>
         <div class="order-bottom">
-          <span class="badge badge-${p.estado_pedido}">${ESTADO_LABEL[p.estado_pedido] || p.estado_pedido}</span>
-          <select class="status" data-id="${p.id}">
+          <span class="badge badge-${esc(p.estado_pedido)}">${esc(etiquetaEstado(p))}</span>
+          <select class="status" data-id="${esc(p.id)}">
             ${ESTADOS.map(e => `<option value="${e}" ${e===p.estado_pedido?'selected':''}>${ESTADO_LABEL[e]}</option>`).join('')}
           </select>
-          <button class="btn-cotizar" data-id="${p.id}">${p.total ? 'Editar cotización' : 'Cotizar'}</button>
+          <button class="btn-cotizar" data-id="${esc(p.id)}">${p.total ? 'Editar cotización' : 'Cotizar'}</button>
         </div>
-        <div class="quote-box" id="quote-${p.id}" style="display:none;">
+        <div class="quote-box" id="quote-${esc(p.id)}" style="display:none;">
           <div class="fg">
             <label>Precio Cardmarket por unidad (€)</label>
-            <input type="number" min="0" step="0.01" class="q-precio" data-id="${p.id}" value="${p.precio_cardmarket || ''}">
+            <input type="number" min="0" step="0.01" class="q-precio" data-id="${esc(p.id)}" value="${esc(p.precio_cardmarket || '')}">
           </div>
-          <div class="q-desglose" id="desglose-${p.id}">
+          <div class="q-desglose" id="desglose-${esc(p.id)}">
             <div class="q-linea"><span>Precio unidad</span><span class="q-unit">€ 0.00</span></div>
-            <div class="q-linea"><span>× cantidad (${p.cantidad || 1})</span><span class="q-subtotal">€ 0.00</span></div>
+            <div class="q-linea"><span>× cantidad (${esc(p.cantidad || 1)})</span><span class="q-subtotal">€ 0.00</span></div>
           </div>
           <div class="fg">
             <label>Precio de venta final (€) — <span class="q-margen-pct">margen 35%</span></label>
-            <input type="number" min="0" step="0.01" class="q-total-eur-input" data-id="${p.id}" value="${p.total || ''}">
+            <input type="number" min="0" step="0.01" class="q-total-eur-input" data-id="${esc(p.id)}" value="${esc(p.total || '')}">
           </div>
           <div class="fg">
             <label>Total a cobrar — tipo de cambio: <span class="q-tc">...</span> (ajustable si quieres redondear)</label>
-            <input type="number" min="0" step="0.5" class="q-total-pen" data-id="${p.id}" value="${p.total_pen || ''}">
+            <input type="number" min="0" step="0.5" class="q-total-pen" data-id="${esc(p.id)}" value="${esc(p.total_pen || '')}">
           </div>
           <div class="fg">
             <label>Método de pago</label>
-            <select class="q-metodo" data-id="${p.id}">
+            <select class="q-metodo" data-id="${esc(p.id)}">
               <option value="Yape" ${p.metodo_pago==='Yape'?'selected':''}>Yape</option>
               <option value="Link tarjeta" ${p.metodo_pago==='Link tarjeta'?'selected':''}>Link tarjeta (CulqiLink)</option>
             </select>
           </div>
-          <button class="btn-guardar-cotizacion" data-id="${p.id}">Guardar cotización</button>
-          <button class="btn-whatsapp-cot" data-id="${p.id}">Enviar cotización por WhatsApp</button>
+          <button class="btn-guardar-cotizacion" data-id="${esc(p.id)}">Guardar cotización</button>
+          <button class="btn-whatsapp-cot" data-id="${esc(p.id)}">Enviar cotización por WhatsApp</button>
         </div>
       </div>
     `).join('');
@@ -359,7 +393,7 @@
         const metodo = listaEl.querySelector(`.q-metodo[data-id="${id}"]`).value;
 
         const pagoTexto = metodo === 'Yape'
-          ? 'Puedes pagar por Yape al 997 205 413.'
+          ? `Puedes pagar por Yape al ${YAPE_NUMERO}.`
           : 'Te paso un link de pago por tarjeta (CulqiLink) para que completes el pago.';
 
         const lineas = [
@@ -392,7 +426,7 @@
   async function cargarPedidos(){
     const { data, error } = await sb.from('pedidos').select('*').order('created_at', { ascending: false }).limit(500);
     if(error){
-      listaEl.innerHTML = '<div class="empty">Error cargando pedidos: ' + error.message + '</div>';
+      listaEl.innerHTML = '<div class="empty">Error cargando pedidos: ' + esc(error.message) + '</div>';
       return;
     }
     pedidos = data || [];
@@ -401,6 +435,20 @@
   }
 
   function mostrarPanel(){
+    const ajusteInput = document.getElementById('ajusteTC');
+    ajusteInput.value = ajusteTC;
+    ajusteInput.onchange = () => {
+      ajusteTC = Math.min(20, Math.max(0, parseFloat(ajusteInput.value) || 0));
+      ajusteInput.value = ajusteTC;
+      try{ localStorage.setItem('tcg_ajuste_tc', String(ajusteTC)); }catch(e){}
+      aplicarAjusteTC();
+      actualizarTextoTC();
+      // Recalcula los soles de las cotizaciones visibles sin redibujar la lista
+      // (así no se cierran las cotizaciones que tengas abiertas).
+      document.querySelectorAll('.q-total-eur-input').forEach(inp => {
+        if(inp.value) inp.dispatchEvent(new Event('input'));
+      });
+    };
     loginCard.style.display = 'none';
     panel.style.display = 'block';
     cargarPedidos();
